@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Highlight Teleprompter</title>
-<meta name="claude:search" content="A browser teleprompter with a script editor where you select any words and restyle them for easier reading: bold, colour, highlight, size, pause cues and skipped lines. Press Start to run the script as a scrolling prompter with speed, mirror, width, text size and colour themes, controlled by keyboard. Import scripts from Excel or CSV with cell formatting kept. Several people can edit the same script live and one can lead everyone's prompter scroll; VS Code-style Ctrl+D multi-select and keyboard shortcuts. Dark studio look, like a broadcast autocue or CuePrompter-style tool.">
+<meta name="claude:search" content="A browser teleprompter with a script editor where you select any words and restyle them for easier reading: bold, colour, highlight, size, pause cues and skipped lines. Press Start to run the script as a scrolling prompter with speed, mirror, width, text size and colour themes, controlled by keyboard. Import scripts from Excel or CSV with cell formatting kept. Several people can edit the same script live and one can lead everyone's prompter scroll; VS Code-style Ctrl+D multi-select and keyboard shortcuts. The prompter controls can be hidden while presenting. Dark studio look, like a broadcast autocue or CuePrompter-style tool.">
 <style>
 /* VOICE: a broadcast studio autocue — calm, dark, functional, nothing between the reader and the words.
    IDEA: the script page on a prompter monitor, with a marker pen for emphasis.
@@ -170,10 +170,17 @@ button{cursor:pointer}
 .bar label{display:flex;gap:6px;align-items:center;white-space:nowrap}
 #play{background:var(--tally);border-color:var(--tally);min-width:64px}
 #prog{position:absolute;top:0;left:0;height:3px;background:var(--tally);width:0}
+#pr.nobar .bar{display:none}
+.peek{position:absolute;right:12px;bottom:12px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #3b3f45;background:rgba(20,22,25,.9);color:#eee;opacity:0;transition:opacity .2s}
+.peek:hover,.peek:focus-visible{opacity:1}#pr:not(.nobar) .peek{display:none}
+#prHint{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);background:rgba(20,22,25,.9);color:#eee;border-radius:10px;padding:10px 14px;font-size:14px;opacity:0;transition:opacity .4s;pointer-events:none;max-width:90vw;text-align:center}
+#prHint.on{opacity:1}
 </style>
 <section id="pr" aria-label="Prompter">
   <div id="stage"><div id="roll"></div></div>
   <div id="guide"></div><div id="prog"></div>
+  <button class="peek" id="showBar" title="Show controls (H)">Show controls</button>
+  <div id="prHint" role="status"></div>
   <div class="bar" id="bar">
     <button id="play" title="Space">Play</button>
     <label>Speed <input type="range" id="spd" min="5" max="300" value="60"><span id="spdV">60</span></label>
@@ -192,6 +199,7 @@ button{cursor:pointer}
     <button id="mir" title="Mirror (M)">Mirror</button>
     <button id="flipV" title="Flip vertical (V)">Flip V</button>
     <button id="fsBtn" title="Fullscreen (F)">⛶</button>
+    <button id="hideBar" title="Hide controls while presenting (H)">Hide controls</button>
     <button id="exit" title="Esc">Edit</button>
   </div>
 </section>
@@ -304,7 +312,8 @@ function tick(ts){if(!playing||hooks.following?.())return;const dt=last?(ts-last
 function toggle(on=!playing,remote){if(hooks.following?.()&&!remote)return;playing=on;$('#play').textContent=on?'Pause':'Play';last=0;if(on)requestAnimationFrame(tick);idle();if(!remote)hooks.toggle?.()}
 
 $('#start').onclick=()=>{roll.innerHTML=ed.innerHTML;roll.querySelectorAll('[contenteditable]').forEach(n=>n.removeAttribute('contenteditable'));
-  pr.classList.add('on');bubble.style.display='none';y=0;apply();$('#play').focus();hooks.mode?.('prompt')};
+  pr.classList.add('on');bubble.style.display='none';y=0;apply();pr.classList.toggle('nobar',!!P.dock);
+  if(P.dock){stage.tabIndex=-1;stage.focus();prHint('Controls hidden — press Space to play, H to show controls')}else $('#play').focus();hooks.mode?.('prompt')};
 const exit=()=>{toggle(false,true);pr.classList.remove('on');hooks.mode?.('edit');if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})};
 $('#exit').onclick=exit;$('#play').onclick=()=>toggle();
 const bind=(id,k)=>$('#'+id).addEventListener('input',e=>{P[k]=+e.target.value;apply();saveP()});
@@ -316,6 +325,9 @@ stage.addEventListener('wheel',e=>{e.preventDefault();y+=e.deltaY*(P.flipV?-1:1)
 let ty=null;stage.addEventListener('touchstart',e=>{ty=e.touches[0].clientY});stage.addEventListener('touchmove',e=>{if(ty==null)return;y+=(ty-e.touches[0].clientY);ty=e.touches[0].clientY;draw()});
 stage.addEventListener('click',()=>toggle());
 
+let ht;function prHint(m){const h=$('#prHint');h.textContent=m;h.classList.add('on');clearTimeout(ht);ht=setTimeout(()=>h.classList.remove('on'),3500)}
+function setDock(hidden){pr.classList.toggle('nobar',hidden);P.dock=hidden;saveP();if(hidden){stage.tabIndex=-1;stage.focus({preventScroll:true});prHint('Controls hidden — press H, or point at the bottom-right corner, to bring them back')}else{bar.classList.remove('hide');$('#hideBar').focus({preventScroll:true})}}
+$('#hideBar').onclick=()=>setDock(true);$('#showBar').onclick=()=>setDock(false);
 let it;function idle(){bar.classList.remove('hide');clearTimeout(it);if(playing)it=setTimeout(()=>bar.classList.add('hide'),2500)}
 pr.addEventListener('mousemove',idle);
 
@@ -326,6 +338,7 @@ document.addEventListener('keydown',e=>{if(!pr.classList.contains('on'))return;i
   else if(k==='ArrowLeft'||k==='PageUp'){y-=stage.clientHeight*.4}else if(k==='ArrowRight'||k==='PageDown'){y+=stage.clientHeight*.4}
   else if(k==='Home'){y=0}else if(k==='+'||k==='='){P.fs=Math.min(140,P.fs+4)}else if(k==='-'){P.fs=Math.max(24,P.fs-4)}
   else if(k==='m'||k==='M'){P.mir=!P.mir}else if(k==='v'||k==='V'){P.flipV=!P.flipV}else if(k==='f'||k==='F'){$('#fsBtn').click()}
+  else if(k==='h'||k==='H'){setDock(!pr.classList.contains('nobar'))}
   else if(k==='Escape'){exit()}else h=false;
   if(h){e.preventDefault();apply();saveP();idle()}});
 addEventListener('resize',()=>{if(pr.classList.contains('on'))draw()});
@@ -511,7 +524,7 @@ ed.addEventListener('beforeinput',e=>{if(occ.length<2)return;const t=e.inputType
 const KEYS=[
   ['Editing',[['Ctrl+D','Select the word (or selection), then add the next match'],['Ctrl+Shift+L','Select every match'],['Esc','Back to one selection'],['Type / Backspace','With several selections: edits all of them']]],
   ['Formatting',[['Ctrl+B / I / U','Bold, italic, underline'],['Alt+1 … 6','Text colour (white, yellow, red, green, blue, pink)'],['Alt+Shift+1 … 6','Marker (1 removes it)'],['Ctrl+] / Ctrl+[','Larger / smaller words'],['Ctrl+\\','Clear formatting'],['Alt+S','Skip: hide from prompter'],['Alt+P','Insert a pause cue']]],
-  ['Prompter',[['Ctrl+Enter','Start the prompter'],['Space','Play / pause'],['↑ / ↓','Faster / slower'],['← / →','Jump back / forward'],['+ / −','Text size'],['M / V','Mirror / flip'],['F','Fullscreen'],['Esc','Back to editing']]],
+  ['Prompter',[['Ctrl+Enter','Start the prompter'],['Space','Play / pause'],['↑ / ↓','Faster / slower'],['← / →','Jump back / forward'],['+ / −','Text size'],['M / V','Mirror / flip'],['F','Fullscreen'],['H','Hide / show the controls'],['Esc','Back to editing']]],
   ['General',[['Ctrl+/','Show this list']]]];
 $('#keysList').innerHTML=KEYS.map(([g,rows])=>`<h3 style="font-size:15px;margin:14px 0 6px">${g}</h3><table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(([k,d])=>`<tr><td style="padding:5px 0;width:42%"><kbd style="font:600 13px/1.6 ui-monospace,monospace;border:1px solid var(--line);border-radius:5px;padding:1px 6px">${escH(k)}</kbd></td><td style="padding:5px 0">${escH(d)}</td></tr>`).join('')}</table>`).join('');
 const showKeys=()=>{if(!$('#keys').open)$('#keys').showModal()};$('#keysBtn').onclick=showKeys;
