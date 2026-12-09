@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Highlight Teleprompter</title>
+<meta name="claude:search" content="A browser teleprompter with a script editor where you select any words and restyle them for easier reading: bold, colour, highlight, size, pause cues and skipped lines. Press Start to run the script as a scrolling prompter with speed, mirror, width, text size and colour themes, controlled by keyboard. Import scripts from Excel or CSV with cell formatting kept. Dark studio look, like a broadcast autocue or CuePrompter-style tool.">
+<style>
+/* VOICE: a broadcast studio autocue — calm, dark, functional, nothing between the reader and the words.
+   IDEA: the script page on a prompter monitor, with a marker pen for emphasis.
+   PICTURE: the editor itself, large, with a floating marker toolbar on selection.
+   COLOUR and TYPE: studio charcoal, tally-light red accent, cue yellow; Atkinson Hyperlegible for script, Inter Tight for chrome.
+   LAYOUT: slim control bar, full-width script sheet, prompter takes over the whole screen. */
+:root{color-scheme:light dark;--bg:light-dark(#eceae6,#111214);--panel:light-dark(#ffffff,#1b1d20);--ink:light-dark(#17181a,#eceef0);--mute:light-dark(#61656b,#9aa0a6);--line:light-dark(#d6d3cd,#2c2f33);--tally:#e5372b;--cue:#ffd23f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter Tight",system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--tally);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400;1,700&family=Inter+Tight:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px max(4vw,16px);border-bottom:1px solid var(--line);background:var(--panel)}
+.top h1{font-size:20px;margin:0;font-weight:600;display:flex;align-items:center;gap:10px}
+.tally{width:12px;height:12px;border-radius:50%;background:var(--tally);box-shadow:0 0 0 4px color-mix(in srgb,var(--tally) 25%,transparent)}
+.go{background:var(--tally);color:#fff;border:0;border-radius:10px;padding:0 22px;min-height:44px;font-weight:600}
+.tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px max(4vw,16px);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.tb{min-width:44px;min-height:40px;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:0 10px}
+.tb:hover{border-color:var(--mute)}
+.sep{width:1px;height:28px;background:var(--line);margin:0 4px}
+.sw{width:28px;height:28px;border-radius:6px;border:2px solid var(--line);padding:0}
+.lbl{font-size:13px;color:var(--mute)}
+.hint{font-size:13px;color:var(--mute);margin-left:auto}
+</style>
+<header class="top">
+  <h1><span class="tally"></span>Highlight Teleprompter</h1>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="tb" id="clearAll">New script</button>
+    <button class="tb" id="impBtn" title="Import .xlsx, .csv or .txt">Import Excel…</button>
+    <input type="file" id="impFile" accept=".xlsx,.xlsm,.csv,.txt" hidden>
+    <button class="go" id="start">Start prompter ▸</button>
+  </div>
+</header>
+<div class="tools" id="tools" role="toolbar" aria-label="Formatting">
+  <button class="tb" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+  <button class="tb" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+  <button class="tb" data-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+  <span class="sep"></span><span class="lbl">Text</span>
+  <span id="fgRow" style="display:flex;gap:4px"></span>
+  <span class="sep"></span><span class="lbl">Marker</span>
+  <span id="bgRow" style="display:flex;gap:4px"></span>
+  <span class="sep"></span>
+  <select class="tb" id="size" title="Size of selected words">
+    <option value="">Size</option><option value="s">Small</option><option value="m">Normal</option><option value="l">Large</option><option value="xl">Extra large</option>
+  </select>
+  <button class="tb" id="cue" title="Insert a pause cue at the cursor">⏸ Cue</button>
+  <button class="tb" id="skip" title="Keep in script but hide from prompter">Skip</button>
+  <button class="tb" id="clear" title="Remove formatting from selection">Clear</button>
+  <span class="hint" id="saved">Saved in this browser</span>
+</div>
+
+<style>
+.sheet{max-width:980px;margin:clamp(16px,3vw,40px) auto;padding:0 max(4vw,16px)}
+#ed{min-height:60vh;background:#0b0c0e;color:#f4f4f2;border-radius:14px;padding:clamp(20px,4vw,48px);font:clamp(20px,2.4vw,28px)/1.6 "Atkinson Hyperlegible",system-ui,sans-serif;outline:none;box-shadow:0 1px 0 var(--line),0 20px 40px -24px #000}
+#ed:empty::before{content:"Paste or type your script here, then select words to mark them up…";color:#6b7076}
+#ed p{margin:0 0 .8em}
+.sz-s{font-size:.75em}.sz-m{font-size:1em}.sz-l{font-size:1.35em}.sz-xl{font-size:1.75em}
+.cue{display:inline-block;font:600 .6em/1 "Inter Tight",sans-serif;background:var(--cue);color:#111;border-radius:6px;padding:.35em .6em;vertical-align:.25em;user-select:all}
+#ed .skip{opacity:.4;text-decoration:line-through}
+.note{font-size:13px;color:var(--mute);margin:10px 4px}
+.bubble{position:fixed;z-index:20;display:none;gap:4px;padding:6px;background:#202327;border:1px solid #3a3e44;border-radius:10px;box-shadow:0 10px 24px -8px #000;color:#eee}
+.bubble button{min-width:36px;min-height:36px;border:0;background:transparent;border-radius:6px;color:#eee}
+.bubble button:hover{background:#33373d}
+.bubble .sw{width:24px;height:24px;min-width:24px;min-height:24px;border:2px solid #444;margin:6px 2px}
+@media(max-width:600px){.hint{display:none}.bubble{flex-wrap:wrap;max-width:92vw}}
+</style>
+<main class="sheet">
+  <div id="ed" contenteditable="true" spellcheck="true" aria-label="Script editor"></div>
+  <p class="note">Sample script loaded to show the markup. Select any words to get the marker toolbar. Skipped lines stay here but never scroll on the prompter. Drop an Excel file on the script to import it with its formatting.</p>
+</main>
+<div class="bubble" id="bubble" role="toolbar" aria-label="Quick formatting">
+  <button data-cmd="bold"><b>B</b></button><button data-cmd="italic"><i>I</i></button>
+  <span id="bubFg" style="display:flex"></span><span id="bubBg" style="display:flex"></span>
+  <button data-size="l" title="Larger">A+</button><button data-size="s" title="Smaller">A−</button>
+  <button id="bubSkip" title="Skip">⤼</button><button id="bubClear" title="Clear">✕</button>
+</div>
+
+<style>
+#imp{width:min(860px,94vw);max-height:90vh;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);padding:0}
+#imp::backdrop{background:rgba(0,0,0,.6)}
+.ib{padding:20px 22px;display:grid;gap:14px}
+.ib h2{margin:0;font-size:22px}
+.ib .sub{margin:0;font-size:14px;color:var(--mute)}
+.irow{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.irow select,.cols select{min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px}
+.cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.col{border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:6px}
+.col b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.col small{color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#impPrev{background:#0b0c0e;color:#f4f4f2;border-radius:10px;padding:16px 20px;max-height:34vh;overflow:auto;font:18px/1.5 "Atkinson Hyperlegible",sans-serif}
+#impPrev p{margin:0 0 .6em}#impPrev .skip{opacity:.4;text-decoration:line-through}
+.iact{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.ierr{color:var(--tally);font-size:14px;margin:0}
+#ed.drop{outline:3px dashed var(--tally);outline-offset:4px}
+</style>
+<dialog id="imp" aria-labelledby="impT">
+  <form class="ib" method="dialog" id="impForm">
+    <h2 id="impT">Import script</h2>
+    <p class="sub" id="impName"></p>
+    <p class="sub">Each row becomes one paragraph. Cell formatting — bold, italic, underline, font colour, fill colour and font size — carries over. Pick what each column is.</p>
+    <div class="irow">
+      <label id="sheetWrap">Sheet <select id="impSheet"></select></label>
+      <label><input type="checkbox" id="impHead"> First row is column headings</label>
+    </div>
+    <div class="cols" id="impCols"></div>
+    <div id="impPrev" aria-label="Preview"></div>
+    <p class="ierr" id="impErr"></p>
+    <div class="iact">
+      <button class="tb" value="cancel">Cancel</button>
+      <button class="tb" type="button" id="impAppend">Add to end</button>
+      <button class="go" type="button" id="impReplace">Replace script</button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+#pr{position:fixed;inset:0;z-index:50;display:none;overflow:hidden;--pbg:#000;--pink:#fff;background:var(--pbg);color:var(--pink)}
+#pr.on{display:block}
+#stage{position:absolute;inset:0;overflow:hidden}
+#roll{margin:0 auto;padding:50vh 4vw 100vh;font-family:"Atkinson Hyperlegible",system-ui,sans-serif;will-change:transform}
+#roll p{margin:0 0 .7em}
+#roll .skip{display:none}
+#guide{position:absolute;left:0;right:0;height:0;border-top:2px solid color-mix(in srgb,var(--tally) 70%,transparent);pointer-events:none}
+#guide::before,#guide::after{content:"";position:absolute;top:-11px;border:10px solid transparent}
+#guide::before{left:0;border-left-color:var(--tally)}#guide::after{right:0;border-right-color:var(--tally)}
+.bar{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:8px;align-items:center;padding:8px 12px;background:rgba(20,22,25,.9);border:1px solid #333;border-radius:14px;color:#eee;font-size:14px;width:max-content;max-width:96vw;transition:opacity .3s}
+.bar.hide{opacity:0}
+.bar button,.bar select{min-height:40px;min-width:40px;border:1px solid #3b3f45;background:#24272b;border-radius:8px;padding:0 10px;color:#eee}
+.bar input[type=range]{width:110px;accent-color:var(--tally)}
+.bar label{display:flex;gap:6px;align-items:center;white-space:nowrap}
+#play{background:var(--tally);border-color:var(--tally);min-width:64px}
+#prog{position:absolute;top:0;left:0;height:3px;background:var(--tally);width:0}
+</style>
+<section id="pr" aria-label="Prompter">
+  <div id="stage"><div id="roll"></div></div>
+  <div id="guide"></div><div id="prog"></div>
+  <div class="bar" id="bar">
+    <button id="play" title="Space">Play</button>
+    <label>Speed <input type="range" id="spd" min="5" max="300" value="60"><span id="spdV">60</span></label>
+    <label>Size <input type="range" id="fs" min="24" max="140" value="64"></label>
+    <label>Width <input type="range" id="wd" min="40" max="100" value="80"></label>
+    <label>Guide <input type="range" id="gp" min="15" max="70" value="35"></label>
+    <select id="theme" title="Colours">
+      <option value="#000|#fff">White on black</option>
+      <option value="#fff|#000">Black on white</option>
+      <option value="#000|#ffe14d">Yellow on black</option>
+    </select>
+    <button id="mir" title="Mirror (M)">Mirror</button>
+    <button id="flipV" title="Flip vertical (V)">Flip V</button>
+    <button id="fsBtn" title="Fullscreen (F)">⛶</button>
+    <button id="exit" title="Esc">Edit</button>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const ed=$('#ed'),bubble=$('#bubble');
+const FG=['#ffffff','#ffd23f','#ff5a4e','#55e08a','#5cc8ff','#ff8ad8'];
+const BG=['transparent','#7a5a00','#7a1612','#145c32','#114a73','#5a2a7a'];
+const KEY='hlp-script-v1',PKEY='hlp-prefs-v1';
+const sample=`<p>Good morning, everyone, and <b>welcome</b> to the <span style="background-color:#7a5a00">quarterly town hall</span>.</p>
+<p>Today I want to cover <b><span style="color:#ffd23f">three things</span></b>: our results, our new office, and what comes next.</p>
+<p><span class="cue" contenteditable="false">⏸ PAUSE</span> First, the numbers.</p>
+<p>We closed the quarter <span class="sz-l"><b>twelve percent</b></span> ahead of plan — and that is <i>your</i> work.</p>
+<p class="skip">Director note: cut to slide 4 here.</p>
+<p>Second, the move. Starting <span style="color:#5cc8ff"><b>March 3</b></span>, we will be on the fifth floor.</p>
+<p><span class="cue" contenteditable="false">⏸ LOOK UP</span> And finally — <span style="color:#ff5a4e"><b>thank you</b></span>.</p>`;
+
+let stored=null;try{stored=localStorage.getItem(KEY)}catch(e){}
+ed.innerHTML=stored||sample;
+
+const save=()=>{try{localStorage.setItem(KEY,ed.innerHTML);$('#saved').textContent='Saved in this browser'}catch(e){$('#saved').textContent='Not saved (storage off)'}};
+let t;ed.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(save,400)});
+
+/* swatches */
+const sw=(c,kind)=>`<button class="sw" data-${kind}="${c}" title="${kind==='fg'?'Text':'Marker'} ${c}" style="background:${c==='transparent'?'repeating-linear-gradient(45deg,#ccc 0 4px,#fff 4px 8px)':c}"></button>`;
+$('#fgRow').innerHTML=FG.map(c=>sw(c,'fg')).join('');$('#bgRow').innerHTML=BG.map(c=>sw(c,'bg')).join('');
+$('#bubFg').innerHTML=FG.slice(1,4).map(c=>sw(c,'fg')).join('');$('#bubBg').innerHTML=BG.slice(1,4).map(c=>sw(c,'bg')).join('');
+
+/* selection handling */
+let saved=null;
+const inEd=r=>r&&ed.contains(r.commonAncestorContainer);
+const keepSel=()=>{const s=getSelection();if(s.rangeCount&&inEd(s.getRangeAt(0)))saved=s.getRangeAt(0).cloneRange()};
+const restore=()=>{if(!saved)return false;const s=getSelection();s.removeAllRanges();s.addRange(saved);return true};
+document.addEventListener('selectionchange',()=>{keepSel();placeBubble()});
+const exec=(c,v=null)=>{restore();ed.focus();document.execCommand('styleWithCSS',false,true);document.execCommand(c,false,v);keepSel();save()};
+
+/* wrap selection in a span with a class (size / skip) */
+const wrap=cls=>{if(!restore())return;const s=getSelection(),r=s.getRangeAt(0);if(r.collapsed)return;
+  const frag=r.extractContents();frag.querySelectorAll('[class^="sz-"]').forEach(n=>{if(cls.startsWith('sz-'))n.replaceWith(...n.childNodes)});
+  const sp=document.createElement('span');sp.className=cls;sp.appendChild(frag);r.insertNode(sp);
+  s.removeAllRanges();const nr=document.createRange();nr.selectNodeContents(sp);s.addRange(nr);keepSel();save()};
+
+const clearFmt=()=>{exec('removeFormat');exec('hiliteColor','transparent');restore();
+  const r=getSelection().getRangeAt(0);ed.querySelectorAll('span[class]:not(.cue)').forEach(n=>{if(r.intersectsNode(n))n.replaceWith(...n.childNodes)});save()};
+
+const skip=()=>{if(!restore())return;const r=getSelection().getRangeAt(0);
+  /* whole paragraphs if the selection spans or sits in them */
+  const ps=[...ed.querySelectorAll('p,div')].filter(p=>r.intersectsNode(p));
+  const sel=r.toString().trim();
+  if(ps.length>1||(ps.length===1&&(r.collapsed||sel===ps[0].textContent.trim()))){const on=!ps[0].classList.contains('skip');ps.forEach(p=>p.classList.toggle('skip',on));save()}
+  else if(!r.collapsed){const host=r.commonAncestorContainer.parentElement?.closest('.skip');if(host&&host!==ed&&host.tagName==='SPAN'){host.replaceWith(...host.childNodes);save()}else wrap('skip')}};
+
+const cue=()=>{const label=(getSelection().toString().trim()||'PAUSE').toUpperCase().slice(0,20);restore();ed.focus();
+  document.execCommand('insertHTML',false,`<span class="cue" contenteditable="false">⏸ ${label.replace(/[&<>"]/g,'')}</span>&nbsp;`);save()};
+
+const handle=e=>{const b=e.target.closest('button,select');if(!b)return;
+  if(b.dataset.cmd)exec(b.dataset.cmd);
+  else if(b.dataset.fg)exec('foreColor',b.dataset.fg);
+  else if(b.dataset.bg)exec('hiliteColor',b.dataset.bg);
+  else if(b.dataset.size)wrap('sz-'+b.dataset.size);
+  else if(b.id==='cue')cue();
+  else if(b.id==='skip'||b.id==='bubSkip')skip();
+  else if(b.id==='clear'||b.id==='bubClear')clearFmt()};
+for(const bar of [$('#tools'),bubble]){bar.addEventListener('mousedown',e=>{if(e.target.closest('button'))e.preventDefault()});bar.addEventListener('click',handle)}
+$('#size').addEventListener('change',e=>{if(e.target.value)wrap('sz-'+e.target.value);e.target.value=''});
+
+function placeBubble(){const s=getSelection();
+  if(!s.rangeCount||s.isCollapsed||!inEd(s.getRangeAt(0))||$('#pr').classList.contains('on')){bubble.style.display='none';return}
+  const rc=s.getRangeAt(0).getBoundingClientRect();bubble.style.display='flex';
+  const bw=bubble.offsetWidth,bh=bubble.offsetHeight;
+  let x=Math.max(8,Math.min(innerWidth-bw-8,rc.left+rc.width/2-bw/2)),y=rc.top-bh-10;if(y<8)y=rc.bottom+10;
+  bubble.style.left=x+'px';bubble.style.top=y+'px'}
+addEventListener('scroll',placeBubble,true);
+
+/* plain-text paste, one paragraph per line, so outside formatting never leaks in */
+ed.addEventListener('paste',e=>{e.preventDefault();const txt=(e.clipboardData||window.clipboardData).getData('text/plain');
+  const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const html=txt.split(/\r?\n/).map(l=>l.trim()?`<p>${esc(l)}</p>`:'').join('');document.execCommand('insertHTML',false,html||esc(txt))});
+ed.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){document.execCommand('defaultParagraphSeparator',false,'p')}});
+document.execCommand('defaultParagraphSeparator',false,'p');
+
+$('#clearAll').onclick=()=>{if(ed.textContent.trim()&&!$('#clearAll').dataset.arm){$('#clearAll').dataset.arm=1;$('#clearAll').textContent='Click again to clear';setTimeout(()=>{delete $('#clearAll').dataset.arm;$('#clearAll').textContent='New script'},2500);return}
+  ed.innerHTML='';delete $('#clearAll').dataset.arm;$('#clearAll').textContent='New script';save();ed.focus()};
+
+/* ---------- prompter ---------- */
+const pr=$('#pr'),roll=$('#roll'),stage=$('#stage'),guide=$('#guide'),bar=$('#bar');
+let P={spd:60,fs:64,wd:80,gp:35,theme:'#000|#fff',mir:false,flipV:false};
+try{Object.assign(P,JSON.parse(localStorage.getItem(PKEY)||'{}'))}catch(e){}
+const saveP=()=>{try{localStorage.setItem(PKEY,JSON.stringify(P))}catch(e){}};
+let y=0,playing=false,last=0;
+
+function apply(){
+  $('#spd').value=P.spd;$('#spdV').textContent=P.spd;$('#fs').value=P.fs;$('#wd').value=P.wd;$('#gp').value=P.gp;$('#theme').value=P.theme;
+  const [bg,fg]=P.theme.split('|');pr.style.setProperty('--pbg',bg);pr.style.setProperty('--pink',fg);
+  roll.style.fontSize=P.fs+'px';roll.style.lineHeight=1.35;roll.style.maxWidth=P.wd+'vw';
+  roll.style.paddingTop=P.gp+'vh';guide.style.top=P.gp+'vh';
+  stage.style.transform=`scale(${P.mir?-1:1},${P.flipV?-1:1})`;
+  $('#mir').style.borderColor=P.mir?'var(--tally)':'';$('#flipV').style.borderColor=P.flipV?'var(--tally)':'';
+  /* black-on-white theme: swap white script colour for black so it stays visible */
+  roll.querySelectorAll('[style*="color"]').forEach(n=>{const c=n.style.color.replace(/\s/g,'');if(c==='rgb(255,255,255)'||c==='rgb(0,0,0)')n.style.color=fg});
+  draw()}
+const maxY=()=>Math.max(0,roll.scrollHeight-stage.clientHeight*(1-P.gp/100));
+function draw(){y=Math.max(0,Math.min(y,maxY()));roll.style.transform=`translateY(${-y}px)`;$('#prog').style.width=(maxY()?y/maxY()*100:0)+'%'}
+function tick(ts){if(!playing)return;const dt=last?(ts-last)/1000:0;last=ts;y+=P.spd*dt*(P.fs/64);draw();if(y>=maxY()){toggle(false);return}requestAnimationFrame(tick)}
+function toggle(on=!playing){playing=on;$('#play').textContent=on?'Pause':'Play';last=0;if(on)requestAnimationFrame(tick);idle()}
+
+$('#start').onclick=()=>{roll.innerHTML=ed.innerHTML;roll.querySelectorAll('[contenteditable]').forEach(n=>n.removeAttribute('contenteditable'));
+  pr.classList.add('on');bubble.style.display='none';y=0;apply();$('#play').focus()};
+const exit=()=>{toggle(false);pr.classList.remove('on');if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})};
+$('#exit').onclick=exit;$('#play').onclick=()=>toggle();
+const bind=(id,k)=>$('#'+id).addEventListener('input',e=>{P[k]=+e.target.value;apply();saveP()});
+bind('spd','spd');bind('fs','fs');bind('wd','wd');bind('gp','gp');
+$('#theme').onchange=e=>{P.theme=e.target.value;roll.innerHTML=ed.innerHTML;apply();saveP()};
+$('#mir').onclick=()=>{P.mir=!P.mir;apply();saveP()};$('#flipV').onclick=()=>{P.flipV=!P.flipV;apply();saveP()};
+$('#fsBtn').onclick=()=>{try{document.fullscreenElement?document.exitFullscreen():pr.requestFullscreen().catch(()=>{})}catch(e){}};
+stage.addEventListener('wheel',e=>{e.preventDefault();y+=e.deltaY*(P.flipV?-1:1);draw()},{passive:false});
+let ty=null;stage.addEventListener('touchstart',e=>{ty=e.touches[0].clientY});stage.addEventListener('touchmove',e=>{if(ty==null)return;y+=(ty-e.touches[0].clientY);ty=e.touches[0].clientY;draw()});
+stage.addEventListener('click',()=>toggle());
+
+let it;function idle(){bar.classList.remove('hide');clearTimeout(it);if(playing)it=setTimeout(()=>bar.classList.add('hide'),2500)}
+pr.addEventListener('mousemove',idle);
+
+document.addEventListener('keydown',e=>{if(!pr.classList.contains('on'))return;if(e.target.tagName==='INPUT'&&e.key!==' '&&e.key!=='Escape')return;
+  const k=e.key;let h=true;
+  if(k===' ')toggle();else if(k==='ArrowUp'){P.spd=Math.min(300,P.spd+5)}else if(k==='ArrowDown'){P.spd=Math.max(5,P.spd-5)}
+  else if(k==='ArrowLeft'||k==='PageUp'){y-=stage.clientHeight*.4}else if(k==='ArrowRight'||k==='PageDown'){y+=stage.clientHeight*.4}
+  else if(k==='Home'){y=0}else if(k==='+'||k==='='){P.fs=Math.min(140,P.fs+4)}else if(k==='-'){P.fs=Math.max(24,P.fs-4)}
+  else if(k==='m'||k==='M'){P.mir=!P.mir}else if(k==='v'||k==='V'){P.flipV=!P.flipV}else if(k==='f'||k==='F'){$('#fsBtn').click()}
+  else if(k==='Escape'){exit()}else h=false;
+  if(h){e.preventDefault();apply();saveP();idle()}});
+addEventListener('resize',()=>{if(pr.classList.contains('on'))draw()});
+
+/* ---------- Excel / CSV import ---------- */
+const escH=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const X=(el,n)=>el?[...el.getElementsByTagNameNS('*',n)]:[];
+const X1=(el,n)=>X(el,n)[0]||null;
+const att=(el,n)=>el?el.getAttribute(n):null;
+const IDX={0:'000000',1:'FFFFFF',2:'FF0000',3:'00FF00',4:'0000FF',5:'FFFF00',6:'FF00FF',7:'00FFFF',8:'000000',9:'FFFFFF',10:'FF0000',11:'00FF00',12:'0000FF',13:'FFFF00',14:'FF00FF',15:'00FFFF',16:'800000',17:'008000',18:'000080',19:'808000',20:'800080',21:'008080',22:'C0C0C0',23:'808080'};
+const tint=(h,t)=>[0,2,4].map(i=>{let c=parseInt(h.substr(i,2),16);c=t<0?c*(1+t):c+(255-c)*t;return Math.round(Math.max(0,Math.min(255,c))).toString(16).padStart(2,'0')}).join('');
+const lum=h=>{const n=parseInt(h.slice(1),16);return(.2126*(n>>16&255)+.7152*(n>>8&255)+.0722*(n&255))/255};
+const colorOf=(el,th)=>{if(!el)return null;let h=null;const rgb=att(el,'rgb');
+  if(rgb)h=rgb.slice(-6);else if(att(el,'theme')!=null)h=th[+att(el,'theme')];else if(att(el,'indexed')!=null)h=IDX[+att(el,'indexed')];
+  if(!h||!/^[0-9a-f]{6}$/i.test(h))return null;const t=+(att(el,'tint')||0);if(t)h=tint(h,t);return '#'+h.toLowerCase()};
+const on=(el,n)=>{const e=[...el.children].find(c=>c.localName===n);return !!e&&!['0','false','none'].includes(att(e,'val'))};
+const font=(el,th)=>el?{b:on(el,'b'),i:on(el,'i'),u:on(el,'u'),color:colorOf([...el.children].find(c=>c.localName==='color'),th),sz:+att([...el.children].find(c=>c.localName==='sz'),'val')||0}:null;
+const sizeCls=r=>r>=1.6?'sz-xl':r>=1.25?'sz-l':r<=.8?'sz-s':'';
+
+/* one piece of text + its Excel font/fill -> editor HTML */
+function fmtRun(text,f,fill,base){
+  let h=escH(text).replace(/\r?\n/g,'<br>');if(!text.trim())return h;
+  if(f?.b)h=`<b>${h}</b>`;if(f?.i)h=`<i>${h}</i>`;if(f?.u)h=`<u>${h}</u>`;
+  let fg=f?.color;if(fg&&Math.max(...[1,3,5].map(i=>parseInt(fg.substr(i,2),16)))<70)fg=null;            /* black/automatic text = default prompter colour */
+  const st=[];if(fill){st.push('background-color:'+fill);if(lum(fill)>.6)fg='#111111'}  /* light marker -> dark text */
+  if(fg)st.push('color:'+fg);
+  const cls=f?.sz&&base?sizeCls(f.sz/base):'';
+  return st.length||cls?`<span${cls?` class="${cls}"`:''}${st.length?` style="${st.join(';')}"`:''}>${h}</span>`:h}
+
+async function readXlsx(buf){
+  if(!window.JSZip)throw Error('The Excel reader could not load. Check your connection and try again.');
+  const zip=await JSZip.loadAsync(buf);
+  const rd=async p=>{const f=zip.file(p);return f?new DOMParser().parseFromString(await f.async('string'),'application/xml'):null};
+  const wb=await rd('xl/workbook.xml');if(!wb)throw Error('This is not an .xlsx workbook.');
+  const rels={};X(await rd('xl/_rels/workbook.xml.rels'),'Relationship').forEach(r=>rels[att(r,'Id')]=att(r,'Target'));
+  /* theme colours: Excel indexes lt1,dk1,lt2,dk2,accent1… */
+  const cs=X1(await rd('xl/theme/theme1.xml'),'clrScheme');const raw=cs?[...cs.children].map(c=>att(X1(c,'srgbClr'),'val')||att(X1(c,'sysClr'),'lastClr')):[];
+  const th=raw.length>3?[raw[1],raw[0],raw[3],raw[2],...raw.slice(4)]:raw;
+  const st=await rd('xl/styles.xml');
+  const fonts=X(X1(st,'fonts'),'font').map(f=>font(f,th));
+  const fills=X(X1(st,'fills'),'fill').map(f=>{const p=X1(f,'patternFill');return p&&att(p,'patternType')==='solid'?colorOf(X1(p,'fgColor'),th):null});
+  const xfs=X(X1(st,'cellXfs'),'xf').map(x=>({f:+att(x,'fontId')||0,fill:+att(x,'fillId')||0}));
+  const base=fonts[0]?.sz||11;
+  const si=el=>{const runs=[...el.children].filter(c=>c.localName==='r');
+    if(runs.length)return{runs:runs.map(r=>({t:X(r,'t').map(t=>t.textContent).join(''),f:font(X1(r,'rPr'),th)}))};
+    const t=[...el.children].find(c=>c.localName==='t');return{text:t?t.textContent:''}};
+  const ss=X(await rd('xl/sharedStrings.xml'),'si').map(si);
+  const colIx=ref=>{let n=0;for(const ch of (ref||'').replace(/\d+/g,''))n=n*26+ch.charCodeAt(0)-64;return n-1};
+  const sheets=[];
+  for(const s of X(wb,'sheet')){
+    if(att(s,'state')==='hidden')continue;
+    let tg=rels[s.getAttribute('r:id')]||'';tg=tg.startsWith('/')?tg.slice(1):'xl/'+tg;
+    const doc=await rd(tg);if(!doc)continue;
+    const rows=[];
+    for(const r of X(doc,'row')){if(att(r,'hidden')==='1')continue;const row=[];let k=0;
+      for(const c of X(r,'c')){const ci=att(c,'r')?colIx(att(c,'r')):k;k=ci+1;
+        const t=att(c,'t'),xf=xfs[+att(c,'s')||0]||{f:0,fill:0},cf=fonts[xf.f],fill=fills[xf.fill];
+        let parts;
+        if(t==='s'||t==='inlineStr'){const v=t==='s'?ss[+(X1(c,'v')?.textContent)]:si(X1(c,'is')||c);
+          parts=v?.runs?v.runs.map(r=>[r.t,r.f||cf]):[[v?.text||'',cf]]}
+        else{let v=X1(c,'v')?.textContent??'';if(t==='b')v=v==='1'?'TRUE':'FALSE';parts=[[v,cf]]}
+        const text=parts.map(p=>p[0]).join('');
+        if(text.trim())row[ci]={text,html:parts.map(p=>fmtRun(p[0],p[1],fill,base)).join('')}}
+      rows.push(row)}
+    sheets.push({name:att(s,'name')||'Sheet',rows})}
+  if(!sheets.length)throw Error('No visible sheets with data were found.');
+  return sheets}
+
+function readCsv(txt,isTxt){
+  if(isTxt)return[{name:'Text',rows:txt.split(/\r?\n/).map(l=>l.trim()?[{text:l,html:escH(l)}]:[])}];
+  const rows=[];let row=[],cell='',q=false;const d=(txt.split('\n')[0].split(';').length>txt.split('\n')[0].split(',').length)?';':',';
+  const push=()=>{row.push(cell.trim()?{text:cell,html:escH(cell)}:undefined);cell=''};
+  for(let i=0;i<txt.length;i++){const ch=txt[i];
+    if(q){if(ch==='"'&&txt[i+1]==='"'){cell+='"';i++}else if(ch==='"')q=false;else cell+=ch}
+    else if(ch==='"')q=true;else if(ch===d)push();else if(ch==='\n'){push();rows.push(row);row=[]}else if(ch!=='\r')cell+=ch}
+  push();rows.push(row);return[{name:'CSV',rows}]}
+
+const ROLES=[['script','Script text'],['speaker','Speaker name'],['cue','Cue tag'],['note','Note (skipped)'],['ignore','Ignore']];
+const guess=n=>/cue|action|direction|camera|stage/i.test(n)?'cue':/note|remark|comment|director|instruction|reminder/i.test(n)?'note':/speaker|name|who|talent|host|anchor|character|role/i.test(n)?'speaker':/^(no\.?|#|num|line|scene|time|duration|seq|id)\b/i.test(n.trim())?'ignore':'script';
+let IM={sheets:[],si:0,roles:[]};
+const letter=i=>{let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=(i-m-1)/26}return s};
+const sheet=()=>IM.sheets[IM.si];
+const ncols=()=>Math.max(0,...sheet().rows.map(r=>r.length));
+const heads=()=>Array.from({length:ncols()},(_,i)=>$('#impHead').checked&&sheet().rows[0]?.[i]?.text||'Column '+letter(i));
+
+function setupSheet(){
+  const rows=sheet().rows,first=rows.find(r=>r.some(Boolean))||[];
+  $('#impHead').checked=rows.length>1&&first.some(c=>c&&guess(c.text)!=='script'&&c.text.length<30);
+  IM.roles=heads().map(h=>$('#impHead').checked?guess(h):'script');renderCols()}
+function renderCols(){
+  const hs=heads(),body=sheet().rows.slice($('#impHead').checked?1:0);
+  $('#impCols').innerHTML=hs.map((h,i)=>{const ex=body.find(r=>r[i])?.[i]?.text||'(empty)';
+    return `<div class="col"><b>${escH(h)}</b><small>${escH(ex)}</small><select data-i="${i}" aria-label="Use ${escH(h)} as">${ROLES.map(([v,l])=>`<option value="${v}"${IM.roles[i]===v?' selected':''}>${l}</option>`).join('')}</select></div>`}).join('');
+  preview()}
+function build(){
+  const body=sheet().rows.slice($('#impHead').checked?1:0);let out='';
+  for(const r of body){const by=k=>r.map((c,i)=>c&&IM.roles[i]===k?c:null).filter(Boolean);
+    const sp=by('speaker'),cu=by('cue'),sc=by('script'),no=by('note');
+    if(sp.length||cu.length||sc.length){
+      out+='<p>'+cu.map(c=>`<span class="cue" contenteditable="false">⏸ ${escH(c.text.trim().toUpperCase().slice(0,30))}</span> `).join('')
+        +sp.map(c=>`<b><span style="color:#5cc8ff">${escH(c.text.trim())}:</span></b> `).join('')
+        +sc.map(c=>c.html).join(' ')+'</p>'}
+    no.forEach(c=>out+=`<p class="skip">${escH(c.text)}</p>`)}
+  return out}
+function preview(){const h=build();$('#impPrev').innerHTML=h||'<p style="opacity:.6">Nothing to import — set at least one column to Script text.</p>';$('#impReplace').disabled=$('#impAppend').disabled=!h}
+
+async function openFile(file){
+  if(!file)return;$('#impErr').textContent='';
+  const ext=(file.name.split('.').pop()||'').toLowerCase();
+  try{
+    if(ext==='xls')throw Error('Old .xls files are not supported. In Excel, use File › Save As › Excel Workbook (.xlsx) and import that.');
+    IM.sheets=ext==='csv'||ext==='txt'?readCsv(await file.text(),ext==='txt'):await readXlsx(await file.arrayBuffer());
+    IM.si=0;$('#impName').textContent=file.name;
+    $('#impSheet').innerHTML=IM.sheets.map((s,i)=>`<option value="${i}">${escH(s.name)}</option>`).join('');
+    $('#sheetWrap').style.display=IM.sheets.length>1?'':'none';
+    setupSheet();$('#imp').showModal()}
+  catch(e){$('#saved').textContent='Import failed: '+e.message;$('#impName').textContent=file.name;$('#impErr').textContent=e.message;$('#impCols').innerHTML='';$('#impPrev').innerHTML='';$('#impReplace').disabled=$('#impAppend').disabled=true;$('#sheetWrap').style.display='none';$('#imp').showModal()}}
+
+$('#impBtn').onclick=()=>$('#impFile').click();
+$('#impFile').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};
+$('#impSheet').onchange=e=>{IM.si=+e.target.value;setupSheet()};
+$('#impHead').onchange=()=>{IM.roles=heads().map((h,i)=>$('#impHead').checked?guess(h):IM.roles[i]||'script');renderCols()};
+$('#impCols').addEventListener('change',e=>{const s=e.target.closest('select');if(s){IM.roles[+s.dataset.i]=s.value;preview()}});
+const commit=rep=>{const h=build();if(!h)return;ed.innerHTML=rep?h:ed.innerHTML+h;save();$('#imp').close()};
+$('#impReplace').onclick=()=>commit(true);$('#impAppend').onclick=()=>commit(false);
+ed.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();ed.classList.add('drop')}});
+ed.addEventListener('dragleave',()=>ed.classList.remove('drop'));
+ed.addEventListener('drop',e=>{if(e.dataTransfer.files.length){e.preventDefault();ed.classList.remove('drop');openFile(e.dataTransfer.files[0])}});
+}
+</script>
+</body>
+</html>
